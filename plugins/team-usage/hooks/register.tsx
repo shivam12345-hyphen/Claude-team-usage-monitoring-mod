@@ -59,9 +59,12 @@ function parseLine(line: string, into: Map<string, Msg>) {
     if (j.type !== 'assistant' || !m?.usage) return
     const u = m.usage
     const id = String(m.id || j.uuid || into.size) + '|' + String(j.requestId || '')
+    const rawModel = String(m.model || 'unknown').slice(0, 80)
     into.set(id, {
       t: Date.parse(j.timestamp) || 0,
-      model: String(m.model || 'unknown').slice(0, 80),
+      // Claude Code can write synthetic assistant records; preserve their usage totals,
+      // but don't present its internal sentinel as a real model.
+      model: /^<?synthetic>?$/i.test(rawModel) ? '' : rawModel,
       i: u.input_tokens || 0,
       o: u.output_tokens || 0,
       cw: u.cache_creation_input_tokens || 0,
@@ -131,9 +134,11 @@ async function scan($: any) {
         counted.add(key)
         const add = (b: Bucket) => {
           b.input += m.i; b.output += m.o; b.cacheWrite += m.cw; b.cacheRead += m.cr; b.messages += 1
-          const model = b.models ?? (b.models = {})
-          const usage = model[m.model] ?? (model[m.model] = emptyModel())
-          usage.input += m.i; usage.output += m.o; usage.cacheWrite += m.cw; usage.cacheRead += m.cr; usage.messages += 1
+          if (m.model) {
+            const model = b.models ?? (b.models = {})
+            const usage = model[m.model] ?? (model[m.model] = emptyModel())
+            usage.input += m.i; usage.output += m.o; usage.cacheWrite += m.cw; usage.cacheRead += m.cr; usage.messages += 1
+          }
         }
         add(out.month)
         if (age <= 7 * DAY) add(out.week)
