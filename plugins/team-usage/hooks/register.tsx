@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Bucket, Member, Team } from '../types'
+import type { Bucket, Member, ModelUsage, Team } from '../types'
 
 // The shared team server: it stores only each person's name and token totals.
 // If you host your own copy, change this address.
@@ -22,11 +22,21 @@ const period = atom({ plugin: 'team-usage', key: 'period' } as const, 'week')
 const LABEL = { today: 'Today', week: '7 days', month: '30 days' } as const
 
 const empty = (): Bucket => ({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0, messages: 0 })
+const emptyModel = (): ModelUsage => ({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0, messages: 0 })
 const short = (x: number) =>
   x >= 1e6 ? (x / 1e6).toFixed(1) + 'M' : x >= 1e3 ? (x / 1e3).toFixed(1) + 'K' : String(Math.round(x))
 // tokens = what you and Claude sent and wrote; cache = the context Claude stored and re-read
 const fresh = (b: Bucket) => b.input + b.output
 const cached = (b: Bucket) => b.cacheWrite + b.cacheRead
+const tokenTotal = (b: ModelUsage) => b.input + b.output + b.cacheWrite + b.cacheRead
+const mainModel = (b: Bucket) =>
+  Object.entries(b.models ?? {}).sort((a, c) => tokenTotal(c[1]) - tokenTotal(a[1]) || c[1].messages - a[1].messages)[0]?.[0] ?? ''
+const modelLabel = (model: string) => model
+  .replace(/^claude-/i, '')
+  .replace(/-(\d{8})$/, '')
+  .replace(/-(\d+)-(\d+)$/, ' $1.$2')
+  .replace(/-/g, ' ')
+  .replace(/^./, c => c.toUpperCase())
 // Ranking weight: how much of your plan a person's use consumes. Output costs about 5x input, cache writes 1.25x, cache reads 0.1x.
 const weight = (b: Bucket) => b.input + 5 * b.output + 1.25 * b.cacheWrite + 0.1 * b.cacheRead
 const shown = (name: string, max: number) => (name.length > max ? name.slice(0, max - 1) + '…' : name)
@@ -37,7 +47,7 @@ const bar = (x: number, max: number) => {
 const ranked = (members: Member[], per: 'today' | 'week' | 'month') =>
   [...members].sort((a, b) => weight(b[per]) - weight(a[per]) || a.name.localeCompare(b.name))
 
-type Msg = { t: number; i: number; o: number; cw: number; cr: number }
+type Msg = { t: number; model: string; i: number; o: number; cw: number; cr: number }
 // Per transcript file: the last-seen usage of each assistant message, kept until the file changes.
 const files = new Map<string, { sig: string; msgs: Map<string, Msg> }>()
 
@@ -51,6 +61,7 @@ function parseLine(line: string, into: Map<string, Msg>) {
     const id = String(m.id || j.uuid || into.size) + '|' + String(j.requestId || '')
     into.set(id, {
       t: Date.parse(j.timestamp) || 0,
+      model: String(m.model || 'unknown').slice(0, 80),
       i: u.input_tokens || 0,
       o: u.output_tokens || 0,
       cw: u.cache_creation_input_tokens || 0,
@@ -120,6 +131,9 @@ async function scan($: any) {
         counted.add(key)
         const add = (b: Bucket) => {
           b.input += m.i; b.output += m.o; b.cacheWrite += m.cw; b.cacheRead += m.cr; b.messages += 1
+          const model = b.models ?? (b.models = {})
+          const usage = model[m.model] ?? (model[m.model] = emptyModel())
+          usage.input += m.i; usage.output += m.o; usage.cacheWrite += m.cw; usage.cacheRead += m.cr; usage.messages += 1
         }
         add(out.month)
         if (age <= 7 * DAY) add(out.week)
@@ -305,7 +319,7 @@ export const register: Register = on => {
 
     const label = isOpen
       ? '▾ Team usage'
-      : `▸ Team${mine >= 0 ? ` #${mine + 1}/${list.length}` : ''}${me ? ` · ${short(fresh(me[per]))} tokens · ${short(cached(me[per]))} cache` : ''} · ${LABEL[per]}`
+      : `▸ Team${mine >= 0 ? ` #${mine + 1}/${list.length}` : ''}${me ? ` · In ${short(me[per].input)} · Out ${short(me[per].output)}${mainModel(me[per]) ? ` · ${modelLabel(mainModel(me[per]))}` : ''}` : ''} · ${LABEL[per]}`
 
     if (!isOpen) {
       return (
@@ -333,15 +347,17 @@ export const register: Register = on => {
           <Text dimColor>  {list.length} people</Text>
         </Box>
         <Box>
-          <Box width={34}>
+          <Box width={24}>
             <Box gap={2}>
               {(['today', 'week', 'month'] as const).map(k => (
                 <Button key={'p' + k} plain dimColor={k !== per} label={(k === per ? '● ' : '○ ') + LABEL[k]} onPress={() => update($, period, () => k)} />
               ))}
             </Box>
           </Box>
-          <Box width={8} justifyContent="flex-end"><Text dimColor>tokens</Text></Box>
-          <Box width={9} justifyContent="flex-end"><Text dimColor>cache</Text></Box>
+          <Box width={11}><Text dimColor>top model</Text></Box>
+          <Box width={7} justifyContent="flex-end"><Text dimColor>input</Text></Box>
+          <Box width={7} justifyContent="flex-end"><Text dimColor>output</Text></Box>
+          <Box width={7} justifyContent="flex-end"><Text dimColor>cache</Text></Box>
         </Box>
         {shownRows.map(({ m, i }) => {
           const isMe = m.handle === team.you
@@ -349,10 +365,12 @@ export const register: Register = on => {
           return (
             <Box key={'r' + m.handle}>
               <Box width={3}><Text dimColor>{String(i + 1)}</Text></Box>
-              <Box width={15}><Text bold={isMe} color={isMe ? 'claude' : undefined}>{shown(m.name, 14)}</Text></Box>
-              <Box width={10}><Text color="suggestion">{bar(weight(m[per]), top)}</Text></Box>
-              <Box width={8} justifyContent="flex-end"><Text>{short(fresh(m[per]))}</Text></Box>
-              <Box width={9} justifyContent="flex-end"><Text dimColor>{short(cached(m[per]))}</Text></Box>
+              <Box width={13}><Text bold={isMe} color={isMe ? 'claude' : undefined}>{shown(m.name, 12)}</Text></Box>
+              <Box width={8}><Text color="suggestion">{bar(weight(m[per]), top)}</Text></Box>
+              <Box width={11}><Text dimColor>{shown(mainModel(m[per]) ? modelLabel(mainModel(m[per])) : '—', 10)}</Text></Box>
+              <Box width={7} justifyContent="flex-end"><Text>{short(m[per].input)}</Text></Box>
+              <Box width={7} justifyContent="flex-end"><Text>{short(m[per].output)}</Text></Box>
+              <Box width={7} justifyContent="flex-end"><Text dimColor>{short(cached(m[per]))}</Text></Box>
               <Box width={3} justifyContent="center"><Text color="success">{online ? '●' : ' '}</Text></Box>
               <Text color="claude">{isMe ? '← you' : ''}</Text>
             </Box>
@@ -373,7 +391,7 @@ export const register: Register = on => {
         <Text bold>{label}</Text>
         {ranked(team.members, per).map((m, i) => (
           <Text bold={m.handle === team.you}>
-            {i + 1}. {shown(m.name, 24)}{m.handle === team.you ? ' (you)' : ''}  {short(fresh(m[per]))} tokens · {short(cached(m[per]))} cache
+            {i + 1}. {shown(m.name, 20)}{m.handle === team.you ? ' (you)' : ''}  {short(m[per].input)} in · {short(m[per].output)} out · {short(cached(m[per]))} cache · {modelLabel(mainModel(m[per]) || 'model unknown')}
           </Text>
         ))}
       </Box>

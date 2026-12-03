@@ -6,9 +6,22 @@ export const dynamic = "force-dynamic";
 
 const MAX_MEMBERS = 200;
 const num = (x) => (Number.isFinite(+x) && +x >= 0 ? Math.min(+x, 1e12) : 0);
-const bucket = (b = {}) => ({
-  input: num(b.input), output: num(b.output), cacheWrite: num(b.cacheWrite), cacheRead: num(b.cacheRead), messages: num(b.messages),
-});
+const bucket = (b = {}) => {
+  const models = {};
+  if (b.models && typeof b.models === "object" && !Array.isArray(b.models)) {
+    for (const [name, usage] of Object.entries(b.models).slice(0, 20)) {
+      const model = String(name).replace(/[^a-zA-Z0-9._:-]/g, "").slice(0, 80);
+      if (!model) continue;
+      models[model] = {
+        input: num(usage?.input), output: num(usage?.output), cacheWrite: num(usage?.cacheWrite),
+        cacheRead: num(usage?.cacheRead), messages: num(usage?.messages),
+      };
+    }
+  }
+  return {
+    input: num(b.input), output: num(b.output), cacheWrite: num(b.cacheWrite), cacheRead: num(b.cacheRead), messages: num(b.messages), models,
+  };
+};
 
 // Each install posts its own usage totals. The random `id` never leaves the machine except here:
 // only its hash is shown to others, so nobody else can update your row.
