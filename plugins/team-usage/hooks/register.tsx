@@ -208,13 +208,27 @@ async function refresh($: any, light = false) {
 }
 
 // The email of the account this session is signed in as, read fresh each time so a switch shows up at once.
+// `session.identity()` only holds the email under a managed org pin, so the login record is the fallback.
+let emailSource = 'none'
 async function accountEmail($: any) {
   try {
     const i = await $.session.identity()
-    return String(i?.email || i?.contextEmail || '').slice(0, 80)
-  } catch {
-    return ''
-  }
+    const e = String(i?.email || i?.contextEmail || '')
+    if (e) { emailSource = 'session'; return e.slice(0, 80) }
+  } catch {}
+  try {
+    const home = String((await $.env.get('HOME')) ?? '')
+    const dir = String((await $.env.get('CLAUDE_CONFIG_DIR')) ?? '')
+    const paths = [dir && `${dir}/.claude.json`, `${home}/.claude.json`, `${home}/.claude/.claude.json`].filter(Boolean) as string[]
+    for (const p of paths) {
+      try {
+        const e = String(JSON.parse(String(await $.fs.read(p)))?.oauthAccount?.emailAddress ?? '')
+        if (e) { emailSource = 'login file'; return e.slice(0, 80) }
+      } catch {}
+    }
+  } catch {}
+  emailSource = 'none'
+  return ''
 }
 
 // Presence ticks send only the live email and model, every few seconds; the full scan runs about once a minute.
@@ -297,7 +311,7 @@ export const register: Register = on => {
       return {
         text: `Today starts ${lastDay} | Reading ${lastScan.root} | transcript files in the last 31 days: ${lastScan.files} | replies counted today: ${lastScan.today}, in 30 days: ${lastScan.month}` +
           (me ? ` | today: ${short(fresh(me.today))} tokens, ${short(cached(me.today))} cache` : '') +
-          (v.error ? ` | problem: ${v.error}` : ''),
+          ` | email: ${me?.email ? me.email + ' (from ' + emailSource + ')' : 'not found (' + emailSource + ')'}` + (v.error ? ` | problem: ${v.error}` : ''),
       }
     }
     if (/^logout$/i.test(args)) {
