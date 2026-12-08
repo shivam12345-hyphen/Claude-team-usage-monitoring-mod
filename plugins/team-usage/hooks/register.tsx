@@ -3,7 +3,7 @@ import type { Register } from 'claude-code'
 
 import type { Bucket, Member, ModelUsage, Team } from '../types'
 
-// The shared team server: it stores only each person's name and token totals.
+// The shared team server: it stores each person's name, account email, live model and token totals.
 // If you host your own copy, change this address.
 const SERVER = 'https://claudeteamusage.vercel.app'
 const SIGN_IN = 'Not signed in. Run: /team-usage login <username> <password>'
@@ -28,9 +28,6 @@ const short = (x: number) =>
 // tokens = what you and Claude sent and wrote; cache = the context Claude stored and re-read
 const fresh = (b: Bucket) => b.input + b.output
 const cached = (b: Bucket) => b.cacheWrite + b.cacheRead
-const tokenTotal = (b: ModelUsage) => b.input + b.output + b.cacheWrite + b.cacheRead
-const mainModel = (b: Bucket) =>
-  Object.entries(b.models ?? {}).sort((a, c) => tokenTotal(c[1]) - tokenTotal(a[1]) || c[1].messages - a[1].messages)[0]?.[0] ?? ''
 const modelLabel = (model: string) => model
   .replace(/^claude-/i, '')
   .replace(/-(\d{8})$/, '')
@@ -205,13 +202,28 @@ async function saveName($: any, name: string) {
 
 // One refresh at a time, so two starts at once cannot make two ids.
 let running: Promise<void> = Promise.resolve()
-async function refresh($: any) {
-  running = running.then(() => refreshOnce($))
+async function refresh($: any, light = false) {
+  running = running.then(() => refreshOnce($, light))
   return running
 }
 
+// The email of the account this session is signed in as, read fresh each time so a switch shows up at once.
+async function accountEmail($: any) {
+  try {
+    const i = await $.session.identity()
+    return String(i?.email || i?.contextEmail || '').slice(0, 80)
+  } catch {
+    return ''
+  }
+}
+
+// Presence ticks send only the live email and model, every few seconds; the full scan runs about once a minute.
+let lastFull = 0
+const FULL_MS = 60000
+const LIVE_MS = 10000
+
 // Sends your totals, then reads back the whole team.
-async function refreshOnce($: any) {
+async function refreshOnce($: any, light = false) {
   try {
     const { id, name, fileLogin } = await identity($)
     // The login comes from `/team-usage login`, or from the shared file (so a setup prompt can put it there).
@@ -219,12 +231,17 @@ async function refreshOnce($: any) {
     const at = login.indexOf(':')
     if (at < 1) throw new Error(SIGN_IN)
     const auth = { 'x-team-user': login.slice(0, at), 'x-team-password': login.slice(at + 1) }
-    const usage = await scan($)
+    const full = !light || Date.now() - lastFull >= FULL_MS
+    const usage = full ? await scan($) : undefined
+    if (full) lastFull = Date.now()
+    const email = await accountEmail($)
+    let currentModel = ''
+    try { currentModel = String(await $.session.model()).slice(0, 80) } catch {}
     const oldIds = (((await $.store.get('replaces')) as string[] | undefined) ?? []).filter(x => ID_OK.test(x))
     const post = await $.http.fetch(`${SERVER}/api/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...auth },
-      body: JSON.stringify({ id, name, usage, replaces: oldIds }),
+      body: JSON.stringify({ id, name, email, currentModel, usage, light: !full, replaces: oldIds }),
     })
     if (post.status === 401) throw new Error(WRONG_LOGIN)
     if (!post.ok) throw new Error(`The team server answered ${post.status}.`)
@@ -251,7 +268,7 @@ export const register: Register = on => {
     })
     void $.ui.open({ id: PANE, title: 'Team usage' })
     void refresh($)
-    $.clock.every(60000, () => void refresh($))
+    $.clock.every(LIVE_MS, () => void refresh($, true))
     return next(e)
   })
 
@@ -324,7 +341,7 @@ export const register: Register = on => {
 
     const label = isOpen
       ? '▾ Team usage'
-      : `▸ Team${mine >= 0 ? ` #${mine + 1}/${list.length}` : ''}${me ? ` · In ${short(me[per].input)} · Out ${short(me[per].output)}${mainModel(me[per]) ? ` · ${modelLabel(mainModel(me[per]))}` : ''}` : ''} · ${LABEL[per]}`
+      : `▸ Team${mine >= 0 ? ` #${mine + 1}/${list.length}` : ''}${me?.currentModel ? ` · ${modelLabel(me.currentModel)}` : ''}${me ? ` · In ${short(me[per].input)} · Out ${short(me[per].output)}` : ''} · ${LABEL[per]}`
 
     if (!isOpen) {
       return (
@@ -352,14 +369,14 @@ export const register: Register = on => {
           <Text dimColor>  {list.length} people</Text>
         </Box>
         <Box>
-          <Box width={24}>
+          <Box width={42}>
             <Box gap={2}>
               {(['today', 'week', 'month'] as const).map(k => (
                 <Button key={'p' + k} plain dimColor={k !== per} label={(k === per ? '● ' : '○ ') + LABEL[k]} onPress={() => update($, period, () => k)} />
               ))}
             </Box>
           </Box>
-          <Box width={11}><Text dimColor>top model</Text></Box>
+          <Box width={13}><Text dimColor>current model</Text></Box>
           <Box width={7} justifyContent="flex-end"><Text dimColor>input</Text></Box>
           <Box width={7} justifyContent="flex-end"><Text dimColor>output</Text></Box>
           <Box width={7} justifyContent="flex-end"><Text dimColor>cache</Text></Box>
@@ -370,9 +387,10 @@ export const register: Register = on => {
           return (
             <Box key={'r' + m.handle}>
               <Box width={3}><Text dimColor>{String(i + 1)}</Text></Box>
-              <Box width={13}><Text bold={isMe} color={isMe ? 'claude' : undefined}>{shown(m.name, 12)}</Text></Box>
+              <Box width={11}><Text bold={isMe} color={isMe ? 'claude' : undefined}>{shown(m.name, 10)}</Text></Box>
+              <Box width={20}><Text dimColor>{shown(m.email || '—', 19)}</Text></Box>
               <Box width={8}><Text color="suggestion">{bar(weight(m[per]), top)}</Text></Box>
-              <Box width={11}><Text dimColor>{shown(mainModel(m[per]) ? modelLabel(mainModel(m[per])) : '—', 10)}</Text></Box>
+              <Box width={13}><Text dimColor>{shown(m.currentModel ? modelLabel(m.currentModel) : '—', 12)}</Text></Box>
               <Box width={7} justifyContent="flex-end"><Text>{short(m[per].input)}</Text></Box>
               <Box width={7} justifyContent="flex-end"><Text>{short(m[per].output)}</Text></Box>
               <Box width={7} justifyContent="flex-end"><Text dimColor>{short(cached(m[per]))}</Text></Box>
@@ -396,7 +414,7 @@ export const register: Register = on => {
         <Text bold>{label}</Text>
         {ranked(team.members, per).map((m, i) => (
           <Text bold={m.handle === team.you}>
-            {i + 1}. {shown(m.name, 20)}{m.handle === team.you ? ' (you)' : ''}  {short(m[per].input)} in · {short(m[per].output)} out · {short(cached(m[per]))} cache · {modelLabel(mainModel(m[per]) || 'model unknown')}
+            {i + 1}. {shown(m.name, 20)}{m.handle === team.you ? ' (you)' : ''} {'  ' + (m.email || 'email unknown')}  {short(m[per].input)} in · {short(m[per].output)} out · {short(cached(m[per]))} cache · {modelLabel(m.currentModel || 'model unknown')}
           </Text>
         ))}
       </Box>

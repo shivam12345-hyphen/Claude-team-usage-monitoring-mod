@@ -46,15 +46,25 @@ async function handle(req) {
   if (!/^[a-zA-Z0-9-]{16,64}$/.test(id)) return Response.json({ error: "bad id" }, { status: 400 });
   const name = String(body?.name ?? "").replace(/[^\p{L}\p{N} ._'-]/gu, "").trim().slice(0, 24) || "anonymous";
   const handle = createHash("sha256").update(id).digest("hex").slice(0, 10);
+  const currentModel = String(body?.currentModel ?? "").replace(/[^a-zA-Z0-9._:-]/g, "").slice(0, 80);
+  const email = String(body?.email ?? "").replace(/[^a-zA-Z0-9._%+@-]/g, "").slice(0, 80);
 
   const team = await redis.hgetall("team");
   if (!(handle in team) && Object.keys(team).length >= MAX_MEMBERS) {
     return Response.json({ error: "team is full" }, { status: 429 });
   }
-  const u = body?.usage ?? {};
+  // A light update (sent every few seconds) carries only who is signed in and which model is live;
+  // it keeps the usage totals from the last full sync so they are never zeroed.
+  let u = body?.usage ?? {};
+  if (body?.light) {
+    try {
+      const prev = JSON.parse(team[handle]);
+      u = { today: prev.today, week: prev.week, month: prev.month };
+    } catch {}
+  }
   // One row per install id. Rows are never merged or removed because of names or computers:
   // several people can share a Mac account name, and none of them may hide another.
-  const row = { name, seen: Date.now(), today: bucket(u.today), week: bucket(u.week), month: bucket(u.month) };
+  const row = { name, seen: Date.now(), currentModel, email, today: bucket(u.today), week: bucket(u.week), month: bucket(u.month) };
   await redis.hset("team", handle, JSON.stringify(row));
   // An install that switched to a new id says which old ids were its own. Only someone who knows an old id can name it,
   // so this can only remove the caller's own earlier row.
