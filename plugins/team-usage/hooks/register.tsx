@@ -24,7 +24,7 @@ const LABEL = { today: 'Today', week: '7 days', month: '30 days' } as const
 const empty = (): Bucket => ({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0, messages: 0 })
 const emptyModel = (): ModelUsage => ({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0, messages: 0 })
 const short = (x: number) =>
-  x >= 1e6 ? (x / 1e6).toFixed(1) + 'M' : x >= 1e3 ? (x / 1e3).toFixed(1) + 'K' : String(Math.round(x))
+  x >= 1e9 ? (x / 1e9).toFixed(1) + 'B' : x >= 1e6 ? (x / 1e6).toFixed(1) + 'M' : x >= 1e3 ? (x / 1e3).toFixed(1) + 'K' : String(Math.round(x))
 // tokens = what you and Claude sent and wrote; cache = the context Claude stored and re-read
 const fresh = (b: Bucket) => b.input + b.output
 const cached = (b: Bucket) => b.cacheWrite + b.cacheRead
@@ -360,39 +360,40 @@ export const register: Register = on => {
         {prev}
         <Box>
           <Button key="toggle" plain label={label} onPress={() => update($, open, o => !o)} />
-          <Text dimColor>  {list.length} people</Text>
+          <Text dimColor>  ·  {list.length} people</Text>
         </Box>
-        <Box>
-          <Box width={22}>
-            <Box gap={2}>
-              {(['today', 'week', 'month'] as const).map(k => (
-                <Button key={'p' + k} plain dimColor={k !== per} label={(k === per ? '● ' : '○ ') + LABEL[k]} onPress={() => update($, period, () => k)} />
-              ))}
-            </Box>
-          </Box>
-          <Box width={13}><Text dimColor>current model</Text></Box>
-          <Box width={7} justifyContent="flex-end"><Text dimColor>input</Text></Box>
-          <Box width={7} justifyContent="flex-end"><Text dimColor>output</Text></Box>
-          <Box width={7} justifyContent="flex-end"><Text dimColor>cache</Text></Box>
+        <Box gap={3} marginLeft={2}>
+          {(['today', 'week', 'month'] as const).map(k => (
+            <Button key={'p' + k} plain dimColor={k !== per} label={(k === per ? '● ' : '○ ') + LABEL[k]} onPress={() => update($, period, () => k)} />
+          ))}
+        </Box>
+        <Box marginLeft={2}>
+          <Box width={4}><Text dimColor>#</Text></Box>
+          <Box width={16}><Text dimColor>name</Text></Box>
+          <Box width={11}><Text dimColor>usage</Text></Box>
+          <Box width={16}><Text dimColor>model</Text></Box>
+          <Box width={9} justifyContent="flex-end"><Text dimColor>input</Text></Box>
+          <Box width={9} justifyContent="flex-end"><Text dimColor>output</Text></Box>
+          <Box width={10} justifyContent="flex-end"><Text dimColor>cache</Text></Box>
         </Box>
         {shownRows.map(({ m, i }) => {
           const isMe = m.handle === team.you
           const online = now - m.seen < ONLINE_MS
           return (
-            <Box key={'r' + m.handle}>
-              <Box width={3}><Text dimColor>{String(i + 1)}</Text></Box>
-              <Box width={11}><Text bold={isMe} color={isMe ? 'claude' : undefined}>{shown(m.name, 10)}</Text></Box>
-              <Box width={8}><Text color="suggestion">{bar(weight(m[per]), top)}</Text></Box>
-              <Box width={13}><Text dimColor>{shown(m.currentModel ? modelLabel(m.currentModel) : '—', 12)}</Text></Box>
-              <Box width={7} justifyContent="flex-end"><Text>{short(m[per].input)}</Text></Box>
-              <Box width={7} justifyContent="flex-end"><Text>{short(m[per].output)}</Text></Box>
-              <Box width={7} justifyContent="flex-end"><Text dimColor>{short(cached(m[per]))}</Text></Box>
+            <Box key={'r' + m.handle} marginLeft={2}>
+              <Box width={4}><Text dimColor>{String(i + 1)}</Text></Box>
+              <Box width={16}><Text bold={isMe} color={isMe ? 'claude' : undefined}>{shown(m.name, 15)}</Text></Box>
+              <Box width={11}><Text color="suggestion">{bar(weight(m[per]), top)}</Text></Box>
+              <Box width={16}><Text dimColor={!m.currentModel}>{shown(m.currentModel ? modelLabel(m.currentModel) : '—', 15)}</Text></Box>
+              <Box width={9} justifyContent="flex-end"><Text>{short(m[per].input)}</Text></Box>
+              <Box width={9} justifyContent="flex-end"><Text>{short(m[per].output)}</Text></Box>
+              <Box width={10} justifyContent="flex-end"><Text dimColor>{short(cached(m[per]))}</Text></Box>
               <Box width={3} justifyContent="center"><Text color="success">{online ? '●' : ' '}</Text></Box>
-              <Text color="claude">{isMe ? '← you' : ''}</Text>
+              <Text color="claude">{isMe ? 'you' : ''}</Text>
             </Box>
           )
         })}
-        {hidden > 0 && <Text dimColor>  +{hidden} more · /team-usage shows everyone</Text>}
+        {hidden > 0 && <Text dimColor>    +{hidden} more · /team-usage shows everyone</Text>}
       </Box>
     )
   })
