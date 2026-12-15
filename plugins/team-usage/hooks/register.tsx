@@ -3,7 +3,7 @@ import type { Register } from 'claude-code'
 
 import type { Bucket, Member, ModelUsage, Team } from '../types'
 
-// The shared team server: it stores each person's name, account email, live model and token totals.
+// The shared team server: it stores each person's name, live model and token totals.
 // If you host your own copy, change this address.
 const SERVER = 'https://claudeteamusage.vercel.app'
 const SIGN_IN = 'Not signed in. Run: /team-usage login <username> <password>'
@@ -207,31 +207,7 @@ async function refresh($: any, light = false) {
   return running
 }
 
-// The email of the account this session is signed in as, read fresh each time so a switch shows up at once.
-// `session.identity()` only holds the email under a managed org pin, so the login record is the fallback.
-let emailSource = 'none'
-async function accountEmail($: any) {
-  try {
-    const i = await $.session.identity()
-    const e = String(i?.email || i?.contextEmail || '')
-    if (e) { emailSource = 'session'; return e.slice(0, 80) }
-  } catch {}
-  try {
-    const home = String((await $.env.get('HOME')) ?? '')
-    const dir = String((await $.env.get('CLAUDE_CONFIG_DIR')) ?? '')
-    const paths = [dir && `${dir}/.claude.json`, `${home}/.claude.json`, `${home}/.claude/.claude.json`].filter(Boolean) as string[]
-    for (const p of paths) {
-      try {
-        const e = String(JSON.parse(String(await $.fs.read(p)))?.oauthAccount?.emailAddress ?? '')
-        if (e) { emailSource = 'login file'; return e.slice(0, 80) }
-      } catch {}
-    }
-  } catch {}
-  emailSource = 'none'
-  return ''
-}
-
-// Presence ticks send only the live email and model, every few seconds; the full scan runs about once a minute.
+// Presence ticks send only the live model, every few seconds; the full scan runs about once a minute.
 let lastFull = 0
 const FULL_MS = 60000
 const LIVE_MS = 10000
@@ -248,14 +224,18 @@ async function refreshOnce($: any, light = false) {
     const full = !light || Date.now() - lastFull >= FULL_MS
     const usage = full ? await scan($) : undefined
     if (full) lastFull = Date.now()
-    const email = await accountEmail($)
     let currentModel = ''
     try { currentModel = String(await $.session.model()).slice(0, 80) } catch {}
+    // Fallback: the model used most this week in your own transcripts.
+    if (!currentModel && usage) {
+      const ms = usage.week.models ?? {}
+      currentModel = Object.keys(ms).sort((a, b) => ms[b].messages - ms[a].messages)[0] ?? ''
+    }
     const oldIds = (((await $.store.get('replaces')) as string[] | undefined) ?? []).filter(x => ID_OK.test(x))
     const post = await $.http.fetch(`${SERVER}/api/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...auth },
-      body: JSON.stringify({ id, name, email, currentModel, usage, light: !full, replaces: oldIds }),
+      body: JSON.stringify({ id, name, currentModel, usage, light: !full, replaces: oldIds }),
     })
     if (post.status === 401) throw new Error(WRONG_LOGIN)
     if (!post.ok) throw new Error(`The team server answered ${post.status}.`)
@@ -311,7 +291,7 @@ export const register: Register = on => {
       return {
         text: `Today starts ${lastDay} | Reading ${lastScan.root} | transcript files in the last 31 days: ${lastScan.files} | replies counted today: ${lastScan.today}, in 30 days: ${lastScan.month}` +
           (me ? ` | today: ${short(fresh(me.today))} tokens, ${short(cached(me.today))} cache` : '') +
-          ` | email: ${me?.email ? me.email + ' (from ' + emailSource + ')' : 'not found (' + emailSource + ')'}` + (v.error ? ` | problem: ${v.error}` : ''),
+          (v.error ? ` | problem: ${v.error}` : ''),
       }
     }
     if (/^logout$/i.test(args)) {
@@ -383,7 +363,7 @@ export const register: Register = on => {
           <Text dimColor>  {list.length} people</Text>
         </Box>
         <Box>
-          <Box width={42}>
+          <Box width={22}>
             <Box gap={2}>
               {(['today', 'week', 'month'] as const).map(k => (
                 <Button key={'p' + k} plain dimColor={k !== per} label={(k === per ? '● ' : '○ ') + LABEL[k]} onPress={() => update($, period, () => k)} />
@@ -402,7 +382,6 @@ export const register: Register = on => {
             <Box key={'r' + m.handle}>
               <Box width={3}><Text dimColor>{String(i + 1)}</Text></Box>
               <Box width={11}><Text bold={isMe} color={isMe ? 'claude' : undefined}>{shown(m.name, 10)}</Text></Box>
-              <Box width={20}><Text dimColor>{shown(m.email || '—', 19)}</Text></Box>
               <Box width={8}><Text color="suggestion">{bar(weight(m[per]), top)}</Text></Box>
               <Box width={13}><Text dimColor>{shown(m.currentModel ? modelLabel(m.currentModel) : '—', 12)}</Text></Box>
               <Box width={7} justifyContent="flex-end"><Text>{short(m[per].input)}</Text></Box>
@@ -428,7 +407,7 @@ export const register: Register = on => {
         <Text bold>{label}</Text>
         {ranked(team.members, per).map((m, i) => (
           <Text bold={m.handle === team.you}>
-            {i + 1}. {shown(m.name, 20)}{m.handle === team.you ? ' (you)' : ''} {'  ' + (m.email || 'email unknown')}  {short(m[per].input)} in · {short(m[per].output)} out · {short(cached(m[per]))} cache · {modelLabel(m.currentModel || 'model unknown')}
+            {i + 1}. {shown(m.name, 20)}{m.handle === team.you ? ' (you)' : ''}   {short(m[per].input)} in · {short(m[per].output)} out · {short(cached(m[per]))} cache · {modelLabel(m.currentModel || 'model unknown')}
           </Text>
         ))}
       </Box>
