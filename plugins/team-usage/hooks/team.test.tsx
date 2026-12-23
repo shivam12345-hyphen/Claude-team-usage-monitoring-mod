@@ -68,7 +68,7 @@ test('the chip lists everyone who installed, even with no usage, and expands', a
     expect(await band.find({ type: 'Button', text: /#2\/3/ }), surface + ' collapsed').toBeDefined()
     await (band as any).press({ key: 'toggle' })
     const texts = (await band.findAll({ type: 'Text' })).map((t: any) => t.text)
-    for (const want of ['Pranav', 'Shivam', 'Ketan', '← you']) {
+    for (const want of ['Pranav', 'Shivam', 'Ketan', 'you']) {
       expect(texts.some((t: string) => t.includes(want)), surface + ' missing ' + want + ' in ' + JSON.stringify(texts)).toBe(true)
     }
     await (band as any).press({ key: 'toggle' })
@@ -76,14 +76,14 @@ test('the chip lists everyone who installed, even with no usage, and expands', a
   }
 })
 
-test('a sync sends only a random id, a name and token totals, never any text', async ($, on) => {
+test('a sync sends only a random id, name, model and token totals, never any text', async ($, on) => {
   const posts: string[] = []
   stub(on, posts)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await wait()
   const body = posts[0] ?? '{}'
   const sent = JSON.parse(body)
-  expect(Object.keys(sent).sort()).toEqual(['id', 'name', 'replaces', 'usage'])
+  expect(Object.keys(sent).sort()).toEqual(['currentModel', 'id', 'name', 'replaces', 'usage'])
   expect(sent.id).toMatch(/^[0-9a-f]{32}$/)
   expect(sent.name).toBe('shivam')
   // m1 appears twice (counted once) and m2 is five days old: 1000+200+100 today, +500+50+100 in the week
@@ -238,7 +238,7 @@ test('your own row stays visible even when you rank below the cut', async ($, on
   await (band as any).press({ key: 'toggle' })
   const texts = (await band.findAll({ type: 'Text' })).map((t: any) => t.text)
   expect(texts).toContain('Person7')
-  expect(texts.some((t: string) => t.includes('← you'))).toBe(true)
+  expect(texts).toContain('you')
   await band.unmount()
 })
 

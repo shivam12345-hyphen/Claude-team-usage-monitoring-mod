@@ -9,7 +9,10 @@ const SERVER = 'https://claudeteamusage.vercel.app'
 const SIGN_IN = 'Not signed in. Run: /team-usage login <username> <password>'
 const WRONG_LOGIN = 'Wrong team username or password. Run: /team-usage login <username> <password>'
 const PANE = 'team-usage'
-const ONLINE_MS = 10 * 60 * 1000
+// Each open session syncs once an hour; a shorter interval can use up the server host's monthly request limit.
+const SYNC_MS = 60 * 60 * 1000
+// The dot means "synced recently", so it must outlast one sync interval.
+const ONLINE_MS = SYNC_MS + 15 * 60 * 1000
 const DAY = 864e5
 const CHUNK = 3 * 1024 * 1024
 
@@ -202,18 +205,13 @@ async function saveName($: any, name: string) {
 
 // One refresh at a time, so two starts at once cannot make two ids.
 let running: Promise<void> = Promise.resolve()
-async function refresh($: any, light = false) {
-  running = running.then(() => refreshOnce($, light))
+async function refresh($: any) {
+  running = running.then(() => refreshOnce($))
   return running
 }
 
-// Presence ticks send only the live model, every few seconds; the full scan runs about once a minute.
-let lastFull = 0
-const FULL_MS = 60000
-const LIVE_MS = 10000
-
 // Sends your totals, then reads back the whole team.
-async function refreshOnce($: any, light = false) {
+async function refreshOnce($: any) {
   try {
     const { id, name, fileLogin } = await identity($)
     // The login comes from `/team-usage login`, or from the shared file (so a setup prompt can put it there).
@@ -221,9 +219,7 @@ async function refreshOnce($: any, light = false) {
     const at = login.indexOf(':')
     if (at < 1) throw new Error(SIGN_IN)
     const auth = { 'x-team-user': login.slice(0, at), 'x-team-password': login.slice(at + 1) }
-    const full = !light || Date.now() - lastFull >= FULL_MS
-    const usage = full ? await scan($) : undefined
-    if (full) lastFull = Date.now()
+    const usage = await scan($)
     let currentModel = ''
     try { currentModel = String(await $.session.model()).slice(0, 80) } catch {}
     // Fallback: the model used most this week in your own transcripts.
@@ -235,7 +231,7 @@ async function refreshOnce($: any, light = false) {
     const post = await $.http.fetch(`${SERVER}/api/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...auth },
-      body: JSON.stringify({ id, name, currentModel, usage, light: !full, replaces: oldIds }),
+      body: JSON.stringify({ id, name, currentModel, usage, replaces: oldIds }),
     })
     if (post.status === 401) throw new Error(WRONG_LOGIN)
     if (!post.ok) throw new Error(`The team server answered ${post.status}.`)
@@ -262,7 +258,7 @@ export const register: Register = on => {
     })
     void $.ui.open({ id: PANE, title: 'Team usage' })
     void refresh($)
-    $.clock.every(LIVE_MS, () => void refresh($, true))
+    $.clock.every(SYNC_MS, () => void refresh($))
     return next(e)
   })
 
