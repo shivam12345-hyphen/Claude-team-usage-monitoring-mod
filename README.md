@@ -21,3 +21,8 @@ Then restart Claude Code.
 - Change your name: `/team-usage name <your name>`
 - Open the full view: `/team-usage`
 - Sign out: `/team-usage logout`
+
+## Server
+The server is a Supabase Edge Function (`supabase/functions/team-usage`) with its tables in `supabase/migrations`. Row-level security is on and the public API roles have no access; only the function can read or write.
+
+Set the team login as the function secrets `TEAM_USER` and `TEAM_PASSWORD`, and use a long random password. The function is deployed with JWT verification off because it checks that login itself. `app/` and `lib/` are the previous Vercel server and are no longer used by the plugin.

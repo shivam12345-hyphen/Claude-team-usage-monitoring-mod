@@ -5,7 +5,7 @@ import type { Bucket, Member, ModelUsage, Team } from '../types'
 
 // The shared team server: it stores each person's name, live model and token totals.
 // If you host your own copy, change this address.
-const SERVER = 'https://claudeteamusage.vercel.app'
+const SERVER = 'https://gcrbamlliojggcpddwle.supabase.co/functions/v1/team-usage'
 const SIGN_IN = 'Not signed in. Run: /team-usage login <username> <password>'
 const WRONG_LOGIN = 'Wrong team username or password. Run: /team-usage login <username> <password>'
 const PANE = 'team-usage'
